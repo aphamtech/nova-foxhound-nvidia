@@ -193,7 +193,7 @@ The diagnostics build (frame timelines, captures, GPU timing) is optional:
 ```powershell
 .\scripts\play-foxhound.ps1 -Exe 'D:\Games\MyDump\game_scarlett_master.exe'
 ```
-
+  
 | Option | What |
 |---|---|
 | *(none)* | Series X profile, 2560x1440, DLSS Quality (if Streamline is set up), all fixes on |

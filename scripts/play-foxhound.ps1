@@ -9,6 +9,7 @@
 #   .\scripts\play-foxhound.ps1 -Exe ... -More @{VICTORY_AMBIENT_SPECULAR='0'}   add or override switches
 #   .\scripts\play-foxhound.ps1 -Exe ... -PrepareOnly         translate shaders and compile pipelines, do not start
 #   .\scripts\play-foxhound.ps1 -Exe ... -NoPrepare           start at once (the run compiles what is missing: stutter)
+#   .\scripts\play-foxhound.ps1 -Exe ... -NoPrecompile        skip the shader precompilation UI step on launch
 #
 # Before the title starts, the launcher translates the title's shaders (a few minutes, once per build of foxhound
 # and per set of switches) and compiles every pipeline earlier runs asked for (minutes after a new build or driver,
@@ -23,15 +24,16 @@ param(
     [switch]$SeriesS,
     # 1440: output and scene 2560x1440 (Series X, the image is patched); 1080to1440: scene 1920x1080 upscaled by
     # the title; 4k: the stock Series X output (3840x2160).
-    [ValidateSet('1440', '1080to1440', '4k')][string]$Res = '1440',
+    [ValidateSet('1440', '1080to1440', '4k')][string]$Res = '1080to1440',
     # DLSS Super Resolution in place of the title's upscaling; needs NVIDIA Streamline (README).
-    [ValidateSet('off', 'dlaa', 'quality', 'balanced', 'performance')][string]$Dlss = 'quality',
+    [ValidateSet('off', 'dlaa', 'quality', 'balanced', 'performance')][string]$Dlss = 'performance',
     # DLSS Frame Generation (RTX 40 or later, hardware-accelerated GPU scheduling on); needs DLSS.
     [switch]$FrameGen,
     # Frames begin every 1/Fps s whatever the title asks (it asks 1/30); the frame time is the layer's limit.
     [ValidateRange(1, 1000)][int]$Fps = 0,
     [switch]$PrepareOnly,
     [switch]$NoPrepare,
+    [switch]$NoPrecompile,
     [hashtable]$More = @{}
 )
 $repo = Split-Path $PSScriptRoot -Parent
@@ -92,25 +94,20 @@ foreach ($k in $settings.Keys) { Set-Item "Env:$k" $settings[$k] }
 
 $logs = Join-Path $env:LOCALAPPDATA 'victory\logs'; New-Item -ItemType Directory -Force $logs | Out-Null
 if (-not $NoPrepare) {
-    # The tools cannot ask the card as a run does: NVIDIA and Intel cards run waves of 32 lanes, AMD cards the
-    # console's 64 (no setting). With several cards the run uses the fast one, which an NVIDIA card is taken to be.
-    $cards = @(Get-CimInstance Win32_VideoController -ErrorAction SilentlyContinue | ForEach-Object Name)
-    if ($cards -match 'NVIDIA' -or -not ($cards -match 'AMD|Radeon')) { $env:VICTORY_HOST_WAVE = '32' }
     Push-Location $repo
     try {
-        # Shaders: once per build and per set of switches (some change a translation; what is translated
-        # already is found again, so a needless pass costs half a minute).
-        $exeInfo = Get-Item $victory
-        $stamp = "$($exeInfo.Length) $($exeInfo.LastWriteTimeUtc.Ticks) $env:VICTORY_HOST_WAVE " + (($settings.GetEnumerator() | Sort-Object Name | ForEach-Object { "$($_.Name)=$($_.Value)" }) -join ' ')
-        $stampFile = Join-Path $env:LOCALAPPDATA "victory\prepared-$Build.txt"
-        if ((Get-Content $stampFile -Raw -ErrorAction SilentlyContinue) -ne $stamp) {
-            Write-Host 'Translating the title''s shaders (a few minutes, once per build)...'
-            & $victory shaders (Split-Path -Parent $Exe) 2>&1 | Select-Object -Last 3
-            if ($LASTEXITCODE -eq 0) { [IO.File]::WriteAllText($stampFile, $stamp) }
+        if (-not $NoPrecompile) {
+            # Fast stamp check verifies translator + switches + game files in milliseconds;
+            # opens the native Win32 progress UI only when shaders need precompiling.
+            $preArgs = @('precompile', (Split-Path -Parent $Exe))
+            if (-not $PrepareOnly) { $preArgs += '--allow-skip' }
+            & $victory @preArgs
         }
-        Write-Host 'Compiling the pipelines earlier runs asked for (seconds, or minutes after a new build or driver)...'
-        & $victory warm 2>&1 | Select-Object -Last 2
-    } finally { Pop-Location; Remove-Item Env:VICTORY_HOST_WAVE -ErrorAction SilentlyContinue }
+        Write-Host 'Compiling the pipelines earlier runs asked for (close the progress window to skip & launch)...'
+        $warmArgs = @('warm')
+        if (-not $PrepareOnly) { $warmArgs += '--allow-skip' }
+        & $victory @warmArgs
+    } finally { Pop-Location }
 }
 if ($PrepareOnly) { return }
 $log = Join-Path $logs ('foxhound-{0:yyyyMMdd-HHmmss}.log' -f (Get-Date))

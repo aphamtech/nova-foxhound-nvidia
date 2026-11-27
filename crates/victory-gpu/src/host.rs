@@ -853,6 +853,27 @@ pub(crate) fn host() -> Option<&'static Host> {
     .as_ref()
 }
 
+/// The widest wave this host's GPU runs (`WaveLaneCountMax`): 32 on NVIDIA,
+/// 64 on AMD RDNA. Initializes the host D3D12 device on first call so that
+/// host-dependent shader translation settings (`host_max_wave`, `host_rdna`,
+/// and `view_heap_limit`) match a live run. `None` without a host GPU.
+pub(crate) fn query_wave_max() -> Option<u32> {
+    let host = host()?;
+    let mut o1 = D3D12_FEATURE_DATA_D3D12_OPTIONS1::default();
+    // SAFETY: `o1` is a valid, properly sized D3D12 options1 output struct
+    // passed to `CheckFeatureSupport` on our live D3D12 device.
+    let ok = unsafe {
+        host.device
+            .CheckFeatureSupport(
+                D3D12_FEATURE_D3D12_OPTIONS1,
+                (&raw mut o1).cast(),
+                size_of_val(&o1) as u32,
+            )
+            .is_ok()
+    };
+    (ok && o1.WaveLaneCountMax > 0).then_some(o1.WaveLaneCountMax)
+}
+
 fn create() -> windows::core::Result<Host> {
     // SAFETY: plain D3D12 object creation with valid descriptions.
     unsafe {
